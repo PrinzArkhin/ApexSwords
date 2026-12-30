@@ -3,12 +3,12 @@ package apex;
 import java.util.*;
 import java.util.concurrent.ThreadLocalRandom;
 import net.kyori.adventure.text.Component;
-import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.format.TextDecoration;
 import net.kyori.adventure.text.minimessage.MiniMessage;
 import org.bukkit.*;
 import org.bukkit.block.Block;
 import org.bukkit.command.*;
+import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.enchantments.Enchantment;
 import org.bukkit.entity.*;
 import org.bukkit.event.*;
@@ -25,20 +25,9 @@ import org.bukkit.potion.PotionEffectType;
 
 public class ApexSwords extends JavaPlugin implements Listener {
     private enum Sword {
-        FANG("Apex Fang", "#FF3B3B"),
-        FROST("Frostbite", "#38D9FF"),
-        VENOM("Venom Edge", "#8CFF00"),
-        THUNDER("Thunder Blade", "#FFD000"),
-        VOID("Void Reaper", "#9B30FF"),
-        CLEAVER("Apex Cleaver", "#B00020"),
-        BREAKER("Shield Breaker", "#FF8C00"),
-        GLACIER("Glacier Splitter", "#2F6BFF"),
-        DASH("Dash Sword", "#22E55B"),
-        DASHMACE("Dash Mace", "#FFE600");
+        FANG, FROST, VENOM, THUNDER, VOID, CLEAVER, BREAKER, GLACIER, DASH, DASHMACE;
 
-        final String title;
-        final String color;
-        Sword(String title, String color) { this.title = title; this.color = color; }
+        String path() { return "weapons." + name().toLowerCase(Locale.ROOT) + "."; }
     }
 
     private NamespacedKey key;
@@ -60,22 +49,42 @@ public class ApexSwords extends JavaPlugin implements Listener {
         webs.forEach(this::removeWeb);
     }
 
+    private Component text(String raw) {
+        return MiniMessage.miniMessage().deserialize(raw)
+                .decorationIfAbsent(TextDecoration.ITALIC, TextDecoration.State.FALSE);
+    }
+
+    private Component message(String name, long value) {
+        return text(getConfig().getString("messages." + name, "")
+                .replace("{max}", String.valueOf(value))
+                .replace("{time}", String.valueOf(value)));
+    }
+
+    private String fill(Sword sword, String line) {
+        ConfigurationSection section = getConfig().getConfigurationSection("weapons." + sword.name().toLowerCase(Locale.ROOT));
+        if (section == null) return line;
+        for (String option : section.getKeys(false)) {
+            line = line.replace("{" + option + "}", String.valueOf(section.get(option)));
+        }
+        return line;
+    }
+
     private ItemStack create(Sword sword) {
-        boolean mace = sword == Sword.DASHMACE;
-        ItemStack item = new ItemStack(mace ? Material.MACE : Material.NETHERITE_SWORD);
+        Material material = Material.matchMaterial(getConfig().getString(sword.path() + "material", ""));
+        if (material == null || !material.isItem() || material.isAir()) material = Material.NETHERITE_SWORD;
+        ItemStack item = new ItemStack(material);
         ItemMeta meta = item.getItemMeta();
-        meta.displayName(MiniMessage.miniMessage()
-                .deserialize("<gradient:" + sword.color + ":#FFFFFF>" + sword.title)
-                .decorate(TextDecoration.BOLD)
-                .decoration(TextDecoration.ITALIC, false));
-        meta.addEnchant(Enchantment.UNBREAKING, 3, true);
-        meta.addEnchant(Enchantment.MENDING, 1, true);
-        meta.addEnchant(Enchantment.FIRE_ASPECT, 1, true);
-        if (mace) {
-            meta.addEnchant(Enchantment.DENSITY, 6, true);
-        } else {
-            meta.addEnchant(Enchantment.SHARPNESS, 5, true);
-            meta.addEnchant(Enchantment.SWEEPING_EDGE, 3, true);
+        meta.displayName(text(getConfig().getString(sword.path() + "name", sword.name())));
+        meta.lore(getConfig().getStringList(sword.path() + "lore").stream()
+                .map(line -> text(fill(sword, line)))
+                .toList());
+        ConfigurationSection enchants = getConfig().getConfigurationSection(sword.path() + "enchants");
+        if (enchants != null) {
+            for (String id : enchants.getKeys(false)) {
+                Enchantment enchant = Registry.ENCHANTMENT.get(NamespacedKey.minecraft(id.toLowerCase(Locale.ROOT)));
+                if (enchant == null) getLogger().warning("Unknown enchant: " + id);
+                else if (enchants.getInt(id) > 0) meta.addEnchant(enchant, enchants.getInt(id), true);
+            }
         }
         meta.getPersistentDataContainer().set(key, PersistentDataType.STRING, sword.name());
         item.setItemMeta(meta);
@@ -107,8 +116,8 @@ public class ApexSwords extends JavaPlugin implements Listener {
     @Override
     public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
         if (args.length == 1) {
-            return Arrays.stream(Sword.values())
-                    .map(s -> s.name().toLowerCase(Locale.ROOT))
+            return java.util.stream.Stream.concat(Arrays.stream(Sword.values())
+                    .map(s -> s.name().toLowerCase(Locale.ROOT)), java.util.stream.Stream.of("reload"))
                     .filter(n -> n.startsWith(args[0].toLowerCase(Locale.ROOT)))
                     .toList();
         }
@@ -118,6 +127,12 @@ public class ApexSwords extends JavaPlugin implements Listener {
     @Override
     public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
         if (args.length == 0) return false;
+        if (args[0].equalsIgnoreCase("reload")) {
+            if (!sender.hasPermission("apexswords.reload")) return true;
+            reloadConfig();
+            sender.sendMessage(message("reloaded", 0));
+            return true;
+        }
         Sword sword;
         try {
             sword = Sword.valueOf(args[0].toUpperCase(Locale.ROOT));
@@ -127,11 +142,11 @@ public class ApexSwords extends JavaPlugin implements Listener {
         Player target = args.length > 1 ? getServer().getPlayerExact(args[1])
                 : sender instanceof Player p ? p : null;
         if (target == null) {
-            sender.sendMessage(Component.text("Player not found.", NamedTextColor.RED));
+            sender.sendMessage(message("player-not-found", 0));
             return true;
         }
         if (count(target) >= max() || target.getInventory().firstEmpty() == -1) {
-            sender.sendMessage(Component.text("No room (max " + max() + " custom weapons).", NamedTextColor.RED));
+            sender.sendMessage(message("no-room", max()));
             return true;
         }
         target.getInventory().addItem(create(sword));
@@ -154,38 +169,45 @@ public class ApexSwords extends JavaPlugin implements Listener {
         Sword sword = type(attacker.getInventory().getItemInMainHand());
         if (sword == null) return;
 
-        // 1 heart = 2 damage points
+        // 2 damage points = 1 heart
+        String path = sword.path();
         switch (sword) {
             case CLEAVER -> {
-                if (attacker.getHealth() <= 4) e.setDamage(e.getDamage() + getConfig().getDouble("cleaver.bonus-very-low-hp"));
-                else if (attacker.getHealth() <= 10) e.setDamage(e.getDamage() + getConfig().getDouble("cleaver.bonus-low-hp"));
+                if (attacker.getHealth() <= getConfig().getDouble(path + "very-low-hp"))
+                    e.setDamage(e.getDamage() + getConfig().getDouble(path + "very-low-hp-bonus"));
+                else if (attacker.getHealth() <= getConfig().getDouble(path + "low-hp"))
+                    e.setDamage(e.getDamage() + getConfig().getDouble(path + "low-hp-bonus"));
             }
             case BREAKER -> {
                 if (victim instanceof Player p && p.isBlocking()) {
-                    p.setCooldown(Material.SHIELD, ticks("breaker.shield-disable-seconds"));
+                    p.setCooldown(Material.SHIELD, ticks(path + "disable-seconds"));
                     p.clearActiveItem();
                 }
             }
             case FANG -> {
-                if (nth(attacker, sword, getConfig().getInt("fang.hits"))) attacker.heal(getConfig().getDouble("fang.heal"));
+                if (nth(attacker, sword, getConfig().getInt(path + "hits"))) attacker.heal(getConfig().getDouble(path + "heal"));
             }
             case FROST -> {
-                if (nth(attacker, sword, getConfig().getInt("frost.hits")))
-                    victim.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, ticks("frost.seconds"), 1));
+                if (nth(attacker, sword, getConfig().getInt(path + "hits"))) effect(victim, PotionEffectType.SLOWNESS, path);
             }
             case VENOM -> {
-                if (nth(attacker, sword, getConfig().getInt("venom.hits")))
-                    victim.addPotionEffect(new PotionEffect(PotionEffectType.POISON, ticks("venom.seconds"), 0));
+                if (nth(attacker, sword, getConfig().getInt(path + "hits"))) effect(victim, PotionEffectType.POISON, path);
             }
             case THUNDER -> {
-                if (nth(attacker, sword, getConfig().getInt("thunder.hits"))) {
+                if (nth(attacker, sword, getConfig().getInt(path + "hits"))) {
                     victim.getWorld().strikeLightningEffect(victim.getLocation());
-                    int hearts = Math.max(1, getConfig().getInt("thunder.max-bonus-hearts"));
-                    e.setDamage(e.getDamage() + 2 * ThreadLocalRandom.current().nextInt(1, hearts + 1));
+                    int min = Math.max(0, getConfig().getInt(path + "min-damage"));
+                    int max = Math.max(min, getConfig().getInt(path + "max-damage"));
+                    e.setDamage(e.getDamage() + ThreadLocalRandom.current().nextInt(min, max + 1));
                 }
             }
             default -> { }
         }
+    }
+
+    private void effect(LivingEntity victim, PotionEffectType type, String path) {
+        int amplifier = Math.max(0, getConfig().getInt(path + "level") - 1);
+        victim.addPotionEffect(new PotionEffect(type, ticks(path + "seconds"), amplifier));
     }
 
     @EventHandler
@@ -193,7 +215,7 @@ public class ApexSwords extends JavaPlugin implements Listener {
         Player victim = e.getEntity();
         Player killer = victim.getKiller();
         if (killer == null || type(killer.getInventory().getItemInMainHand()) != Sword.VOID) return;
-        if (ThreadLocalRandom.current().nextDouble() >= getConfig().getDouble("void.head-drop-chance")) return;
+        if (ThreadLocalRandom.current().nextDouble() * 100 >= getConfig().getDouble("weapons.void.chance")) return;
         ItemStack head = new ItemStack(Material.PLAYER_HEAD);
         SkullMeta meta = (SkullMeta) head.getItemMeta();
         meta.setPlayerProfile(victim.getPlayerProfile());
@@ -215,22 +237,22 @@ public class ApexSwords extends JavaPlugin implements Listener {
         if (!player.isSneaking() || held != Sword.GLACIER) return;
         long now = System.currentTimeMillis();
         if (now < webCooldown.getOrDefault(player.getUniqueId(), 0L)) {
-            player.sendActionBar(Component.text("Web is on cooldown", NamedTextColor.RED));
+            player.sendActionBar(message("web-cooldown", (webCooldown.get(player.getUniqueId()) - now + 999) / 1000));
             return;
         }
-        if (!(player.getTargetEntity(getConfig().getInt("glacier.range")) instanceof Player target)) {
-            player.sendActionBar(Component.text("Aim at a player", NamedTextColor.RED));
+        if (!(player.getTargetEntity(getConfig().getInt("weapons.glacier.range")) instanceof Player target)) {
+            player.sendActionBar(message("aim-at-player", 0));
             return;
         }
         Block block = target.getLocation().getBlock();
         if (!block.getType().isAir()) return;
-        webCooldown.put(player.getUniqueId(), now + millis("glacier.cooldown-seconds"));
+        webCooldown.put(player.getUniqueId(), now + millis("weapons.glacier.cooldown-seconds"));
         block.setType(Material.COBWEB);
         webs.add(block);
         getServer().getScheduler().runTaskLater(this, () -> {
             removeWeb(block);
             webs.remove(block);
-        }, ticks("glacier.web-seconds"));
+        }, ticks("weapons.glacier.web-seconds"));
     }
 
     private void dash(Player player, Sword sword) {
@@ -238,11 +260,11 @@ public class ApexSwords extends JavaPlugin implements Listener {
         long now = System.currentTimeMillis();
         long left = dashCooldown.getOrDefault(id, 0L) - now;
         if (left > 0) {
-            player.sendActionBar(Component.text("Dash cooldown: " + (left + 999) / 1000 + "s", NamedTextColor.RED));
+            player.sendActionBar(message("dash-cooldown", (left + 999) / 1000));
             return;
         }
-        dashCooldown.put(id, now + millis(sword == Sword.DASH ? "dash.sword-cooldown-seconds" : "dash.mace-cooldown-seconds"));
-        player.setVelocity(player.getLocation().getDirection().multiply(getConfig().getDouble("dash.power")));
+        dashCooldown.put(id, now + millis(sword.path() + "cooldown-seconds"));
+        player.setVelocity(player.getLocation().getDirection().multiply(getConfig().getDouble(sword.path() + "power")));
     }
 
     private void removeWeb(Block block) {
