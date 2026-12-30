@@ -35,6 +35,8 @@ public class ApexSwords extends JavaPlugin implements Listener {
     private final Map<String, Integer> hits = new HashMap<>();
     private final Map<UUID, Long> webCooldown = new HashMap<>();
     private final Map<String, Long> dashCooldown = new HashMap<>();
+    private final Map<UUID, Long> breakerCooldown = new HashMap<>();
+    private final Map<UUID, Long> breakerActive = new HashMap<>();
     private final Set<Block> webs = new HashSet<>();
 
     @Override
@@ -57,7 +59,7 @@ public class ApexSwords extends JavaPlugin implements Listener {
     }
 
     private Component message(String name, long value) {
-        return text(getConfig().getString("messages." + name, "")
+        return text(Objects.requireNonNullElse(getConfig().getString("messages." + name), "")
                 .replace("{max}", String.valueOf(value))
                 .replace("{time}", String.valueOf(value)));
     }
@@ -181,9 +183,13 @@ public class ApexSwords extends JavaPlugin implements Listener {
                     e.setDamage(e.getDamage() + getConfig().getDouble(path + "low-hp-bonus"));
             }
             case BREAKER -> {
-                if (victim instanceof Player p && p.isBlocking()) {
-                    p.setCooldown(Material.SHIELD, ticks(path + "disable-seconds"));
-                    p.clearActiveItem();
+                if (victim instanceof Player p && p.isBlocking()
+                        && System.currentTimeMillis() < breakerActive.getOrDefault(attacker.getUniqueId(), 0L)) {
+                    // one tick later, so the axe's own shorter disable does not replace this one
+                    getServer().getScheduler().runTaskLater(this, () -> {
+                        p.setCooldown(Material.SHIELD, ticks(path + "disable-seconds"));
+                        p.clearActiveItem();
+                    }, 1L);
                 }
             }
             case FANG -> {
@@ -236,6 +242,10 @@ public class ApexSwords extends JavaPlugin implements Listener {
             dash(player, held);
             return;
         }
+        if (player.isSneaking() && held == Sword.BREAKER) {
+            activateBreaker(player);
+            return;
+        }
         if (!player.isSneaking() || held != Sword.GLACIER) return;
         long now = System.currentTimeMillis();
         if (now < webCooldown.getOrDefault(player.getUniqueId(), 0L)) {
@@ -255,6 +265,14 @@ public class ApexSwords extends JavaPlugin implements Listener {
             removeWeb(block);
             webs.remove(block);
         }, ticks("weapons.glacier.web-seconds"));
+    }
+
+    private void activateBreaker(Player player) {
+        UUID id = player.getUniqueId();
+        long now = System.currentTimeMillis();
+        if (now < breakerCooldown.getOrDefault(id, 0L)) return;
+        breakerCooldown.put(id, now + millis(Sword.BREAKER.path() + "cooldown-seconds"));
+        breakerActive.put(id, now + millis(Sword.BREAKER.path() + "active-seconds"));
     }
 
     private void dash(Player player, Sword sword) {
@@ -280,6 +298,9 @@ public class ApexSwords extends JavaPlugin implements Listener {
             addTimer(parts, dashCooldown.getOrDefault(id + ":" + Sword.DASHMACE, 0L) - now,
                     held == Sword.DASHMACE, "mace");
             addTimer(parts, webCooldown.getOrDefault(id, 0L) - now, held == Sword.GLACIER, "web");
+            long active = breakerActive.getOrDefault(id, 0L) - now;
+            if (active > 0) parts.add(message("breaker-active", (active + 999) / 1000));
+            else addTimer(parts, breakerCooldown.getOrDefault(id, 0L) - now, held == Sword.BREAKER, "breaker");
             if (!parts.isEmpty())
                 player.sendActionBar(Component.join(JoinConfiguration.separator(text(" <dark_gray>| ")), parts));
         }
