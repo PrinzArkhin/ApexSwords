@@ -24,8 +24,6 @@ import org.bukkit.potion.PotionEffect;
 import org.bukkit.potion.PotionEffectType;
 
 public class ApexSwords extends JavaPlugin implements Listener {
-    private static final int MAX = 4;
-
     private enum Sword {
         FANG("Apex Fang", "#FF3B3B"),
         FROST("Frostbite", "#38D9FF"),
@@ -51,6 +49,7 @@ public class ApexSwords extends JavaPlugin implements Listener {
 
     @Override
     public void onEnable() {
+        saveDefaultConfig();
         key = new NamespacedKey(this, "sword");
         getServer().getPluginManager().registerEvents(this, this);
         getServer().getScheduler().runTaskTimer(this, this::enforceLimit, 20L, 20L);
@@ -89,6 +88,18 @@ public class ApexSwords extends JavaPlugin implements Listener {
         return id == null ? null : Sword.valueOf(id);
     }
 
+    private int max() {
+        return getConfig().getInt("max-weapons");
+    }
+
+    private int ticks(String path) {
+        return (int) (getConfig().getDouble(path) * 20);
+    }
+
+    private long millis(String path) {
+        return (long) (getConfig().getDouble(path) * 1000);
+    }
+
     private long count(Player player) {
         return Arrays.stream(player.getInventory().getContents()).filter(i -> type(i) != null).count();
     }
@@ -119,8 +130,8 @@ public class ApexSwords extends JavaPlugin implements Listener {
             sender.sendMessage(Component.text("Player not found.", NamedTextColor.RED));
             return true;
         }
-        if (count(target) >= MAX || target.getInventory().firstEmpty() == -1) {
-            sender.sendMessage(Component.text("No room (max 4 custom weapons).", NamedTextColor.RED));
+        if (count(target) >= max() || target.getInventory().firstEmpty() == -1) {
+            sender.sendMessage(Component.text("No room (max " + max() + " custom weapons).", NamedTextColor.RED));
             return true;
         }
         target.getInventory().addItem(create(sword));
@@ -146,30 +157,31 @@ public class ApexSwords extends JavaPlugin implements Listener {
         // 1 heart = 2 damage points
         switch (sword) {
             case CLEAVER -> {
-                if (attacker.getHealth() <= 4) e.setDamage(e.getDamage() + 6);
-                else if (attacker.getHealth() <= 10) e.setDamage(e.getDamage() + 3);
+                if (attacker.getHealth() <= 4) e.setDamage(e.getDamage() + getConfig().getDouble("cleaver.bonus-very-low-hp"));
+                else if (attacker.getHealth() <= 10) e.setDamage(e.getDamage() + getConfig().getDouble("cleaver.bonus-low-hp"));
             }
             case BREAKER -> {
                 if (victim instanceof Player p && p.isBlocking()) {
-                    p.setCooldown(Material.SHIELD, 100);
+                    p.setCooldown(Material.SHIELD, ticks("breaker.shield-disable-seconds"));
                     p.clearActiveItem();
                 }
             }
             case FANG -> {
-                if (nth(attacker, sword, 3)) attacker.heal(1);
+                if (nth(attacker, sword, getConfig().getInt("fang.hits"))) attacker.heal(getConfig().getDouble("fang.heal"));
             }
             case FROST -> {
-                if (nth(attacker, sword, 2))
-                    victim.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, 40, 1));
+                if (nth(attacker, sword, getConfig().getInt("frost.hits")))
+                    victim.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, ticks("frost.seconds"), 1));
             }
             case VENOM -> {
-                if (nth(attacker, sword, 2))
-                    victim.addPotionEffect(new PotionEffect(PotionEffectType.POISON, 40, 0));
+                if (nth(attacker, sword, getConfig().getInt("venom.hits")))
+                    victim.addPotionEffect(new PotionEffect(PotionEffectType.POISON, ticks("venom.seconds"), 0));
             }
             case THUNDER -> {
-                if (nth(attacker, sword, 6)) {
+                if (nth(attacker, sword, getConfig().getInt("thunder.hits"))) {
                     victim.getWorld().strikeLightningEffect(victim.getLocation());
-                    e.setDamage(e.getDamage() + 2 * ThreadLocalRandom.current().nextInt(1, 4));
+                    int hearts = Math.max(1, getConfig().getInt("thunder.max-bonus-hearts"));
+                    e.setDamage(e.getDamage() + 2 * ThreadLocalRandom.current().nextInt(1, hearts + 1));
                 }
             }
             default -> { }
@@ -181,7 +193,7 @@ public class ApexSwords extends JavaPlugin implements Listener {
         Player victim = e.getEntity();
         Player killer = victim.getKiller();
         if (killer == null || type(killer.getInventory().getItemInMainHand()) != Sword.VOID) return;
-        if (ThreadLocalRandom.current().nextDouble() >= 0.7) return;
+        if (ThreadLocalRandom.current().nextDouble() >= getConfig().getDouble("void.head-drop-chance")) return;
         ItemStack head = new ItemStack(Material.PLAYER_HEAD);
         SkullMeta meta = (SkullMeta) head.getItemMeta();
         meta.setPlayerProfile(victim.getPlayerProfile());
@@ -206,19 +218,19 @@ public class ApexSwords extends JavaPlugin implements Listener {
             player.sendActionBar(Component.text("Web is on cooldown", NamedTextColor.RED));
             return;
         }
-        if (!(player.getTargetEntity(10) instanceof Player target)) {
+        if (!(player.getTargetEntity(getConfig().getInt("glacier.range")) instanceof Player target)) {
             player.sendActionBar(Component.text("Aim at a player", NamedTextColor.RED));
             return;
         }
         Block block = target.getLocation().getBlock();
         if (!block.getType().isAir()) return;
-        webCooldown.put(player.getUniqueId(), now + 20_000);
+        webCooldown.put(player.getUniqueId(), now + millis("glacier.cooldown-seconds"));
         block.setType(Material.COBWEB);
         webs.add(block);
         getServer().getScheduler().runTaskLater(this, () -> {
             removeWeb(block);
             webs.remove(block);
-        }, 100L);
+        }, ticks("glacier.web-seconds"));
     }
 
     private void dash(Player player, Sword sword) {
@@ -229,8 +241,8 @@ public class ApexSwords extends JavaPlugin implements Listener {
             player.sendActionBar(Component.text("Dash cooldown: " + (left + 999) / 1000 + "s", NamedTextColor.RED));
             return;
         }
-        dashCooldown.put(id, now + (sword == Sword.DASH ? 20_000 : 30_000));
-        player.setVelocity(player.getLocation().getDirection().multiply(2.0));
+        dashCooldown.put(id, now + millis(sword == Sword.DASH ? "dash.sword-cooldown-seconds" : "dash.mace-cooldown-seconds"));
+        player.setVelocity(player.getLocation().getDirection().multiply(getConfig().getDouble("dash.power")));
     }
 
     private void removeWeb(Block block) {
@@ -239,7 +251,7 @@ public class ApexSwords extends JavaPlugin implements Listener {
 
     @EventHandler(ignoreCancelled = true)
     public void onPickup(EntityPickupItemEvent e) {
-        if (e.getEntity() instanceof Player p && type(e.getItem().getItemStack()) != null && count(p) >= MAX)
+        if (e.getEntity() instanceof Player p && type(e.getItem().getItemStack()) != null && count(p) >= max())
             e.setCancelled(true);
     }
 
@@ -248,7 +260,7 @@ public class ApexSwords extends JavaPlugin implements Listener {
             ItemStack[] contents = player.getInventory().getContents();
             int found = 0;
             for (int slot = 0; slot < contents.length; slot++) {
-                if (type(contents[slot]) == null || ++found <= MAX) continue;
+                if (type(contents[slot]) == null || ++found <= max()) continue;
                 player.getInventory().setItem(slot, null);
                 player.getWorld().dropItem(player.getLocation(), contents[slot]);
             }
