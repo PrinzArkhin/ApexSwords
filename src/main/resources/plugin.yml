@@ -1,0 +1,11 @@
+name: ApexSwords
+version: '1.0'
+main: apex.ApexSwords
+api-version: '1.21'
+commands:
+  apexsword:
+    usage: /apexsword <fang|frost|venom|thunder|void|cleaver|breaker|glacier|dash|dashmace> [player]
+    permission: apex.swords
+permissions:
+  apex.swords:
+    default: op
