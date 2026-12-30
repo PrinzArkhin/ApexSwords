@@ -94,6 +94,17 @@ public class ApexSwords extends JavaPlugin implements Listener {
     }
 
     @Override
+    public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
+        if (args.length == 1) {
+            return Arrays.stream(Sword.values())
+                    .map(s -> s.name().toLowerCase(Locale.ROOT))
+                    .filter(n -> n.startsWith(args[0].toLowerCase(Locale.ROOT)))
+                    .toList();
+        }
+        return null;
+    }
+
+    @Override
     public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
         if (args.length == 0) return false;
         Sword sword;
