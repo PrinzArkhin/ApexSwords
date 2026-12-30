@@ -1,0 +1,30 @@
+# 2 damage/heal = 1 heart
+max-weapons: 4
+
+cleaver:
+  bonus-very-low-hp: 6   # 2 hearts pababa
+  bonus-low-hp: 3        # 5 hearts pababa
+breaker:
+  shield-disable-seconds: 5
+fang:
+  hits: 3
+  heal: 1
+frost:
+  hits: 2
+  seconds: 2
+venom:
+  hits: 2
+  seconds: 2
+thunder:
+  hits: 6
+  max-bonus-hearts: 3
+void:
+  head-drop-chance: 0.7  # 0.7 = 70%
+glacier:
+  range: 10
+  cooldown-seconds: 20
+  web-seconds: 5
+dash:
+  sword-cooldown-seconds: 20
+  mace-cooldown-seconds: 30
+  power: 2.0
