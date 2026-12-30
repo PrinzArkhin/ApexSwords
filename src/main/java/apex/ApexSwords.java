@@ -3,6 +3,7 @@ package apex;
 import java.util.*;
 import java.util.concurrent.ThreadLocalRandom;
 import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.JoinConfiguration;
 import net.kyori.adventure.text.format.TextDecoration;
 import net.kyori.adventure.text.minimessage.MiniMessage;
 import org.bukkit.*;
@@ -42,6 +43,7 @@ public class ApexSwords extends JavaPlugin implements Listener {
         key = new NamespacedKey(this, "sword");
         getServer().getPluginManager().registerEvents(this, this);
         getServer().getScheduler().runTaskTimer(this, this::enforceLimit, 20L, 20L);
+        getServer().getScheduler().runTaskTimer(this, this::showTimers, 1L, 4L);
     }
 
     @Override
@@ -265,6 +267,27 @@ public class ApexSwords extends JavaPlugin implements Listener {
         }
         dashCooldown.put(id, now + millis(sword.path() + "cooldown-seconds"));
         player.setVelocity(player.getLocation().getDirection().multiply(getConfig().getDouble(sword.path() + "power")));
+    }
+
+    private void showTimers() {
+        long now = System.currentTimeMillis();
+        for (Player player : getServer().getOnlinePlayers()) {
+            Sword held = type(player.getInventory().getItemInMainHand());
+            List<Component> parts = new ArrayList<>();
+            UUID id = player.getUniqueId();
+            addTimer(parts, dashCooldown.getOrDefault(id + ":" + Sword.DASH, 0L) - now,
+                    held == Sword.DASH, "dash");
+            addTimer(parts, dashCooldown.getOrDefault(id + ":" + Sword.DASHMACE, 0L) - now,
+                    held == Sword.DASHMACE, "mace");
+            addTimer(parts, webCooldown.getOrDefault(id, 0L) - now, held == Sword.GLACIER, "web");
+            if (!parts.isEmpty())
+                player.sendActionBar(Component.join(JoinConfiguration.separator(text(" <dark_gray>| ")), parts));
+        }
+    }
+
+    private void addTimer(List<Component> parts, long left, boolean holding, String name) {
+        if (left > 0) parts.add(message(name + "-cooldown", (left + 999) / 1000));
+        else if (holding) parts.add(message(name + "-ready", 0));
     }
 
     private void removeWeb(Block block) {
